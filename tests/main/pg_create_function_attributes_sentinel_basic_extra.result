@@ -1,32 +1,45 @@
-=== SHAPE A — volatility + null-handling attributes: SILENT-ACCEPT (6 forms) ===
+=== SHAPE A — volatility + null-handling attributes: read by the parser, refused at CREATE 1105 (6 forms) ===
 DROP FUNCTION IF EXISTS f1;
 CREATE FUNCTION f1() RETURNS INT IMMUTABLE LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f2;
 CREATE FUNCTION f2() RETURNS INT STABLE LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f3;
 CREATE FUNCTION f3() RETURNS INT VOLATILE LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f4;
 CREATE FUNCTION f4() RETURNS INT STRICT LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f5;
 CREATE FUNCTION f5() RETURNS INT CALLED ON NULL INPUT LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f6;
 CREATE FUNCTION f6() RETURNS INT RETURNS NULL ON NULL INPUT LANGUAGE SQL AS 'SELECT 1';
-=== SHAPE B — parallelism attributes: SILENT-ACCEPT (3 forms) ===
+ERROR 1105: only RETURNS trigger functions are supported
+=== SHAPE B — parallelism attributes: read by the parser, refused at CREATE 1105 (3 forms) ===
 DROP FUNCTION IF EXISTS f9;
 CREATE FUNCTION f9() RETURNS INT PARALLEL SAFE LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f10;
 CREATE FUNCTION f10() RETURNS INT PARALLEL RESTRICTED LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f11;
 CREATE FUNCTION f11() RETURNS INT PARALLEL UNSAFE LANGUAGE SQL AS 'SELECT 1';
-=== SHAPE C — security + SET attributes: SILENT-ACCEPT (4 forms) ===
+ERROR 1105: only RETURNS trigger functions are supported
+=== SHAPE C — security + SET attributes: read by the parser, refused at CREATE 1105 (4 forms) ===
 DROP FUNCTION IF EXISTS f14;
 CREATE FUNCTION f14() RETURNS INT SECURITY DEFINER LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f15;
 CREATE FUNCTION f15() RETURNS INT SECURITY INVOKER LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f16;
 CREATE FUNCTION f16() RETURNS INT SET search_path = pg_catalog LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 DROP FUNCTION IF EXISTS f17;
 CREATE FUNCTION f17() RETURNS INT SET timezone TO 'UTC' LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 === SHAPE D — registry-miss attributes: 1064 "Expected: end of statement, found: <KW>" (5 forms) ===
 DROP FUNCTION IF EXISTS f7;
 CREATE FUNCTION f7() RETURNS INT LEAKPROOF LANGUAGE SQL AS 'SELECT 1';

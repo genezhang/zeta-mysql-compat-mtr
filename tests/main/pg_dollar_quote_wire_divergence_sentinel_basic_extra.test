@@ -3,6 +3,26 @@
 # from MySQL's mysql-test/. (MySQL has no DO block;
 # this is PG surface.)
 #
+# RE-DERIVED (2026-12): the two counter-check lines at
+# the end stopped describing zeta, and their vehicles
+# were replaced; Symptoms A and B are unchanged.
+#   - `DO $$ SELECT 1 $$` was accepted. zeta reads a DO
+#     body the way PostgreSQL does now (zeta #5523, PR
+#     #5653): a body with no BEGIN .. END block is a
+#     syntax error at its first token, 1064 `syntax
+#     error at or near "SELECT"`, which PostgreSQL
+#     answers too. The counter-check uses `DO $$ BEGIN
+#     END $$`, a body PostgreSQL accepts and that has no
+#     inner `;`.
+#   - `CREATE OR REPLACE FUNCTION f3() RETURNS INT ...`
+#     was accepted. A function that does not return
+#     trigger is refused at CREATE now (zeta #5101, PR
+#     #5328), 1105. The counter-check creates a `RETURNS
+#     trigger` function with the same no-`;` body, so
+#     "the whole statement reached the engine and
+#     worked" is still what the lines say. The old
+#     lines were a stale expectation, not a regression.
+#
 # REFINES + CORRECTS a misattribution in the existing
 # do_block_basic_extra.test (lines 32-38), which
 # attributed multi-statement DO body failures to the
@@ -68,18 +88,25 @@
 #   the plpgsql.rs DO handler.
 #
 #   Symptom C — DO with NO inner `;` works on
-#   mysqlwire. Already pinned at do_block_basic_
-#   extra.test:42-56 (DO $$ SELECT 1 $$, DO $$ BEGIN
-#   END $$, etc.). NOT re-pinned here.
+#   mysqlwire. Pinned again in the counter-check at
+#   the end of this file (DO $$ BEGIN END $$); see
+#   also do_block_basic_extra.test.
 #
-#   Cross-wire (pgwire): the SAME statements (with
-#   inner `;` and with CREATE FUNCTION body
-#   semicolons) all succeed cleanly on pgwire. The
-#   pgwire path uses the SQL-parser-level lexer
-#   which IS dollar-quote-aware (sqlparser handles
-#   it correctly when the WHOLE statement reaches
-#   the parser; only mysqlwire's pre-parser splitter
-#   chops it up first).
+#   Cross-wire (pgwire): when this file was written,
+#   the SAME statements (with inner `;` and with
+#   CREATE FUNCTION body semicolons) all succeeded
+#   cleanly on pgwire. The pgwire path uses the
+#   SQL-parser-level lexer which IS dollar-quote-
+#   aware (sqlparser handles it correctly when the
+#   WHOLE statement reaches the parser; only
+#   mysqlwire's pre-parser splitter chops it up
+#   first). Not re-probed on pgwire for the
+#   re-derivation: the CREATE FUNCTION statements of
+#   Symptom B return INT, which the engine now
+#   refuses at CREATE on either wire (1105 here), so
+#   they would no longer succeed there; the 1064
+#   pinned here comes from the splitter, which runs
+#   first.
 #
 # Big-picture finding:
 #
@@ -126,10 +153,12 @@
 #   # zeta-adapt: KNOWN GAP — multi-statement DO
 #     blocks UNUSABLE on MySQL wire. Use pgwire for
 #     any DO body containing `;`. Single-statement
-#     DO ($$ SELECT 1 $$) works.
+#     DO ($$ BEGIN END $$) works.
 #   # zeta-adapt: KNOWN GAP — CREATE OR REPLACE
-#     FUNCTION with multi-statement body UNUSABLE
-#     on MySQL wire. Use pgwire.
+#     FUNCTION (RETURNS trigger: any other return
+#     type is refused at CREATE on both wires) with
+#     multi-statement body UNUSABLE on MySQL wire.
+#     Use pgwire.
 
 --echo === Symptom A — DO with inner ; → "Unterminated DO block (missing closing $$)" ===
 
@@ -162,6 +191,6 @@ CREATE OR REPLACE FUNCTION f2() RETURNS INT AS $body$ SELECT 1; SELECT 2; $body$
 
 # Confirms the split-on-; mechanism: when the body
 # has no `;`, the wire splitter doesn't fragment.
-DO $$ SELECT 1 $$;
-CREATE OR REPLACE FUNCTION f3() RETURNS INT AS $$ SELECT 1 $$ LANGUAGE sql;
+DO $$ BEGIN END $$;
+CREATE OR REPLACE FUNCTION f3() RETURNS trigger AS $$ BEGIN END $$ LANGUAGE plpgsql;
 DROP FUNCTION f3;
