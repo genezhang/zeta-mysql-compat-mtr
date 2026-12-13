@@ -3,6 +3,19 @@
 # runner. NOT copied or adapted from MySQL's
 # mysql-test/.
 #
+# RE-DERIVED (2026-12): this file was written when
+# convert.rs parsed CREATE CONSTRAINT TRIGGER,
+# DEFERRABLE and REFERENCING OLD | NEW TABLE and dropped
+# them, so the trigger was created as a plain one. zeta
+# refuses them at conversion now (zeta #5263, group G11
+# audit, PR #5351): four of the statements of Shape A
+# answer 1105 (SQLSTATE 0A000) with the refusal's own
+# message where they used to reach the executor and
+# answer "function does not exist". OR REPLACE is the
+# one modifier still dropped, and Shapes B and C are
+# unchanged. The old lines were a stale expectation,
+# not a regression.
+#
 # Existing coverage (do NOT duplicate):
 #   - CREATE TRIGGER basic (BEFORE/AFTER on INSERT/
 #     UPDATE/DELETE with FOR EACH ROW): covered at
@@ -30,11 +43,11 @@
 #     convert.rs ignores the field, the statement
 #     proceeds without the modifier's semantics.
 #   - SOURCE WITNESS: zeta-parser/src/convert.rs
-#     `convert_create_trigger` at line 5419 reads
-#     only: trigger_name, table_name, timing
-#     (BEFORE/AFTER), events (INSERT/UPDATE/DELETE/
-#     TRUNCATE), function_name, when_clause.
-#     NOT read (silently dropped):
+#     `convert_create_trigger` read only: trigger_name,
+#     table_name, timing (BEFORE/AFTER), events
+#     (INSERT/UPDATE/DELETE/TRUNCATE), function_name,
+#     when_clause, when this file was written.
+#     NOT read (silently dropped) then:
 #       - ct.or_replace (drops OR REPLACE modifier)
 #       - ct.is_constraint (drops CONSTRAINT modifier)
 #       - ct.referenced_table_name
@@ -43,49 +56,64 @@
 #         TABLE / ROW)
 #       - ct.statement_orientation (drops FOR EACH
 #         STATEMENT distinction; assumed ROW)
+#     Since then is_constraint, referenced_table_name,
+#     characteristics and referencing are checked by
+#     `reject_unsupported_trigger_clauses` and refused
+#     with SQLSTATE 0A000, and FOR EACH ROW / STATEMENT
+#     is read. ct.or_replace is still not read.
 #   - "execution error: function does not exist" —
 #     pre-existing fingerprint when CREATE TRIGGER
 #     reaches the executor (parser-accept; executor
 #     looks up the EXECUTE FUNCTION target).
+#   - "CREATE CONSTRAINT TRIGGER and deferred triggers
+#     are not supported" and "transition tables
+#     (REFERENCING OLD | NEW TABLE) are not supported"
+#     (1105, SQLSTATE 0A000) — the refusals raised at
+#     conversion, before the executor looks up the
+#     function.
 #   - "trigger must specify BEFORE or AFTER" — pre-
-#     existing explicit reject at convert.rs:5427-
-#     5430 for INSTEAD OF triggers.
+#     existing explicit reject at convert.rs for
+#     INSTEAD OF triggers.
 #   - "Expected: an SQL statement, found: ROW" —
 #     pre-existing fingerprint at many slices.
 #
 # This slice pins:
 #
-#   SHAPE A — parser-accept, modifier silently dropped
-#   (proven by all reaching the "function does not
-#   exist" executor error — the same error a plain
-#   CREATE TRIGGER on a missing fn would emit). The
-#   evidence of silent-drop is SOURCE-LEVEL (the
-#   convert.rs field-ignore) not behavioral, because
-#   the trigger function does not exist so the
-#   modifier's semantic effect cannot be tested via
-#   the MTR runner. Cross-link to source line.
+#   SHAPE A — modifiers sqlparser accepts into the
+#   AST. Two of the six statements reach the executor
+#   and answer "function does not exist", the same
+#   error a plain CREATE TRIGGER on a missing fn emits:
+#     - plain CREATE TRIGGER (the control).
 #     - CREATE OR REPLACE TRIGGER cort AFTER INSERT
 #       ON t FOR EACH ROW EXECUTE FUNCTION fn();
-#       (OR REPLACE silently dropped → behaves as
+#       (OR REPLACE is still dropped → behaves as
 #       plain CREATE TRIGGER which would error on
 #       duplicate name if run twice. Apps relying on
 #       OR REPLACE idempotency get a duplicate-name
-#       error instead.)
+#       error instead. The evidence is SOURCE-level
+#       (the convert.rs field-ignore), not
+#       behavioral, because the trigger function does
+#       not exist so the modifier's semantic effect
+#       cannot be tested via the MTR runner.)
+#   The other four are REFUSED at conversion and never
+#   reach the executor. They used to be dropped like OR
+#   REPLACE and answered "function does not exist" with
+#   the control; a trigger created without the clause was
+#   not a constraint trigger and read no transition table:
 #     - CREATE CONSTRAINT TRIGGER cct AFTER INSERT
 #       ON t FOR EACH ROW EXECUTE FUNCTION fn();
-#       (CONSTRAINT silently dropped → not a
-#       constraint trigger; DEFERRABLE characteristic
-#       cannot apply.)
+#       → "CREATE CONSTRAINT TRIGGER and deferred
+#       triggers are not supported".
 #     - CREATE TRIGGER ref_n AFTER INSERT ON t
 #       REFERENCING NEW TABLE AS new_rows FOR EACH
-#       STATEMENT EXECUTE FUNCTION fn();
-#       (REFERENCING NEW TABLE silently dropped →
-#       trigger body cannot reference `new_rows` as
-#       a transition table.)
-#     - REFERENCING OLD TABLE same.
+#       STATEMENT EXECUTE FUNCTION fn(); and the
+#       REFERENCING OLD TABLE form → "transition tables
+#       (REFERENCING OLD | NEW TABLE) are not
+#       supported".
 #     - CREATE CONSTRAINT TRIGGER ... DEFERRABLE
-#       INITIALLY DEFERRED — DEFERRABLE characteristic
-#       silently dropped along with CONSTRAINT.
+#       INITIALLY DEFERRED → the CONSTRAINT TRIGGER
+#       message above, which also names deferred
+#       triggers.
 #
 #   SHAPE B — parser-reject "Expected: an SQL
 #   statement, found: ROW" (sqlparser doesn't know
@@ -104,50 +132,60 @@
 # Big-picture finding:
 #
 #   PG-specific CREATE TRIGGER modifier family
-#   has 3 distinct response classes:
-#     (a) Silently dropped (OR REPLACE, CONSTRAINT,
-#         REFERENCING NEW/OLD TABLE, DEFERRABLE) —
-#         parser accepts, convert.rs ignores. Apps
-#         get plain-trigger semantics not the modified
+#   has 4 distinct response classes:
+#     (a) Silently dropped (OR REPLACE) — parser
+#         accepts, convert.rs ignores. Apps get
+#         plain-trigger semantics not the modified
 #         semantics they wrote.
 #     (b) Parser-rejected (REFERENCING NEW/OLD ROW
 #         row-level transition aliases).
 #     (c) Explicitly rejected (INSTEAD OF — required
 #         for view-triggers).
+#     (d) Refused at conversion with SQLSTATE 0A000
+#         (CONSTRAINT TRIGGER, DEFERRABLE,
+#         REFERENCING NEW/OLD TABLE). These were in
+#         class (a) when the file was written.
 #
 #   For pg_dump round-tripping of schemas with these
-#   triggers: classes (b) and (c) error and break
+#   triggers: classes (b), (c) and (d) error and break
 #   the dump; class (a) silently round-trips but the
 #   semantic intent is lost.
 #
-#   Most dangerous: CONSTRAINT TRIGGER silent-drop.
+#   Most dangerous was CONSTRAINT TRIGGER silent-drop.
 #   Apps that use CONSTRAINT TRIGGER + DEFERRABLE to
-#   delay foreign-key-like checks to commit time get
+#   delay foreign-key-like checks to commit time got
 #   immediate firing instead — different ordering
 #   semantics that may invalidate the app's
-#   transaction logic.
+#   transaction logic. It is refused now (class (d)), so
+#   the dump fails where it used to apply.
 #
 # Wire divergence check: probed both wires (pgwire
 # port 13501 and mysqlwire port 3307) — IDENTICAL
 # behavior. convert.rs is parser-shared by both wires.
 #
 # Adaptation notes:
-#   # zeta-adapt: SILENT-DROP BUG — OR REPLACE,
-#     CONSTRAINT, REFERENCING NEW/OLD TABLE, and
-#     DEFERRABLE modifiers all silently dropped at
+#   # zeta-adapt: SILENT-DROP BUG — the OR REPLACE
+#     modifier is silently dropped at
 #     convert_create_trigger (zeta-parser/src/
-#     convert.rs:5419). Apps relying on these
-#     semantics get plain CREATE TRIGGER behavior.
+#     convert.rs). Apps relying on it get plain
+#     CREATE TRIGGER behavior.
+#   # zeta-adapt: REFUSED — CONSTRAINT TRIGGER,
+#     DEFERRABLE / INITIALLY DEFERRED and REFERENCING
+#     NEW/OLD TABLE answer 1105 (SQLSTATE 0A000) at
+#     conversion; they used to be silently dropped. Use
+#     a row-level trigger with NEW/OLD instead of
+#     transition tables, and a CHECK or FOREIGN KEY
+#     constraint where a deferred check was wanted.
 #   # zeta-adapt: KNOWN GAP — REFERENCING NEW/OLD
 #     ROW row-level transition aliases parser-reject.
 #   # zeta-adapt: KNOWN GAP — INSTEAD OF triggers
 #     (required for view triggers) explicitly
-#     rejected at convert.rs:5427.
+#     rejected at convert.rs.
 
 DROP TABLE IF EXISTS trig_pt;
 CREATE TABLE trig_pt (id INT);
 
---echo === SHAPE A — silently-dropped modifiers; all reach executor with same "function does not exist" ===
+--echo === SHAPE A — modifiers sqlparser accepts: the control and OR REPLACE reach the executor, the other four are refused at conversion (1105) ===
 
 --echo === plain CREATE TRIGGER (control — same fingerprint) ===
 --error 1105
@@ -157,19 +195,19 @@ CREATE TRIGGER plain_t AFTER INSERT ON trig_pt FOR EACH ROW EXECUTE FUNCTION non
 --error 1105
 CREATE OR REPLACE TRIGGER cort AFTER INSERT ON trig_pt FOR EACH ROW EXECUTE FUNCTION nonexistent_fn();
 
---echo === CREATE CONSTRAINT TRIGGER — CONSTRAINT silently dropped ===
+--echo === CREATE CONSTRAINT TRIGGER — refused at conversion ===
 --error 1105
 CREATE CONSTRAINT TRIGGER cct AFTER INSERT ON trig_pt FOR EACH ROW EXECUTE FUNCTION nonexistent_fn();
 
---echo === REFERENCING NEW TABLE AS new_rows — silently dropped ===
+--echo === REFERENCING NEW TABLE AS new_rows — refused at conversion ===
 --error 1105
 CREATE TRIGGER ref_n AFTER INSERT ON trig_pt REFERENCING NEW TABLE AS new_rows FOR EACH STATEMENT EXECUTE FUNCTION nonexistent_fn();
 
---echo === REFERENCING OLD TABLE AS old_rows — silently dropped ===
+--echo === REFERENCING OLD TABLE AS old_rows — refused at conversion ===
 --error 1105
 CREATE TRIGGER ref_o AFTER DELETE ON trig_pt REFERENCING OLD TABLE AS old_rows FOR EACH STATEMENT EXECUTE FUNCTION nonexistent_fn();
 
---echo === CONSTRAINT TRIGGER + DEFERRABLE INITIALLY DEFERRED — both silently dropped ===
+--echo === CONSTRAINT TRIGGER + DEFERRABLE INITIALLY DEFERRED — refused at conversion with the CONSTRAINT TRIGGER message ===
 --error 1105
 CREATE CONSTRAINT TRIGGER cct_def AFTER INSERT ON trig_pt DEFERRABLE INITIALLY DEFERRED FOR EACH ROW EXECUTE FUNCTION nonexistent_fn();
 

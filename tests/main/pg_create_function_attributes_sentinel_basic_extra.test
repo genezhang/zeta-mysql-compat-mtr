@@ -3,12 +3,24 @@
 # NOT copied or adapted from MySQL's mysql-test/ or PG
 # regress.
 #
+# RE-DERIVED (2026-12): this file was written when
+# CREATE FUNCTION accepted any return type and created
+# the function silently. zeta refuses a function that
+# does not return trigger at CREATE now (zeta #5101,
+# PR #5328), so the 13 statements of Shapes A-C answer
+# 1105 "only RETURNS trigger functions are supported"
+# instead of succeeding. The parse-rejects of Shapes D
+# and E are unchanged: the refusal comes after the
+# parser. The old lines were a stale expectation, not
+# a regression.
+#
 # Existing coverage (do NOT duplicate):
 #   - CREATE FUNCTION RETURNS TABLE(...) + RETURNS SETOF
 #     <type>: pg_create_function_non_trigger_sentinel
-#     pins silent-CREATE + SRF unknown-fn dispatch
-#     fingerprint and SETOF parse-reject. Does NOT
-#     cover the attribute-keyword family.
+#     pins the 1105 refusal of RETURNS TABLE, the SRF
+#     unknown-fn fingerprint and the SETOF
+#     parse-reject. Does NOT cover the attribute-
+#     keyword family.
 #   - CREATE FUNCTION ... BEGIN ATOMIC body:
 #     pg_alter_mv_begin_atomic_sentinel pins "Expected:
 #     end of statement, found: BEGIN" parse-reject for
@@ -43,24 +55,33 @@
 #     chain-walk variant (Shape E) where the rejection
 #     column is body-position-dependent.
 #
-# This slice pins THREE bug-class findings:
+# This slice pins THREE findings:
 #
-#   FINDING 1 — SILENT-ACCEPT of 13 PG attribute
-#   keywords. Volatility (IMMUTABLE, STABLE, VOLATILE),
-#   null-handling (STRICT, CALLED ON NULL INPUT,
-#   RETURNS NULL ON NULL INPUT), parallelism (PARALLEL
-#   {SAFE,RESTRICTED,UNSAFE}), security (SECURITY
-#   {DEFINER,INVOKER}), and SET (SET <var> = <val>,
-#   SET <var> TO <val>) all parse silently with NO
-#   error and NO warning. CORRUPTION-class for any app
-#   that relies on the attribute semantics — a function
-#   declared SECURITY DEFINER in zeta does NOT actually
-#   run with elevated privileges, an IMMUTABLE function
-#   is NOT memoized in the planner, a STRICT function
-#   is NOT short-circuited on NULL inputs. pg_dump
-#   output that includes attribute-bearing functions
-#   will appear to apply cleanly but the attribute
-#   contract is silently violated at runtime.
+#   FINDING 1 — 13 PG attribute keywords are READ by
+#   the parser, then the CREATE is REFUSED for its
+#   return type. Volatility (IMMUTABLE, STABLE,
+#   VOLATILE), null-handling (STRICT, CALLED ON NULL
+#   INPUT, RETURNS NULL ON NULL INPUT), parallelism
+#   (PARALLEL {SAFE,RESTRICTED,UNSAFE}), security
+#   (SECURITY {DEFINER,INVOKER}), and SET (SET <var>
+#   = <val>, SET <var> TO <val>) all get past the
+#   parser; the statement then answers 1105 "only
+#   RETURNS trigger functions are supported", because
+#   the function returns INT. They used to create the
+#   function with no error and no warning, which made
+#   this the CORRUPTION-class finding of the file: a
+#   function declared SECURITY DEFINER did not run
+#   with elevated privileges, an IMMUTABLE one was not
+#   memoized, a STRICT one was not short-circuited on
+#   NULL, and pg_dump output with such functions
+#   appeared to apply cleanly. That is gone: nothing
+#   is created now. The refusal does not depend on
+#   the attribute (a CREATE with none answers the
+#   same), so these 13 lines pin "read by the parser,
+#   refused by the executor", which is what tells
+#   them apart from Finding 2. What an attribute does
+#   on a RETURNS trigger function is not pinned here:
+#   this file never used one.
 #
 #   FINDING 2 — 5 attribute keywords NOT in the
 #   parser's known-keyword registry: LEAKPROOF (and its
@@ -93,14 +114,20 @@
 #
 #   zeta's CREATE FUNCTION parser implements a known-
 #   attribute-keyword REGISTRY: 13 keywords are
-#   recognized and silently dropped (no executor-side
-#   semantics attached); 5 keywords are not in the
-#   registry and produce a uniform 1064 fingerprint at
-#   the attribute-clause column. This is a hybrid bug
-#   class — CORRUPTION at the silent-accept layer (the
-#   attribute contract is silently void) combined with
-#   PARSE-GAP at the registry-miss layer (5 attributes
-#   are not even acknowledged as valid PG syntax).
+#   recognized (the statement reaches the executor,
+#   which refuses a non-trigger function at 1105); 5
+#   keywords are not in the registry and produce a
+#   uniform 1064 fingerprint at the attribute-clause
+#   column, before the executor is reached. The two
+#   answers are how a recognized keyword is told from
+#   an unknown one now that a recognized one no longer
+#   creates anything. This was a hybrid bug class —
+#   CORRUPTION at the silent-accept layer (the
+#   attribute contract silently void on a function
+#   that was created) combined with PARSE-GAP at the
+#   registry-miss layer (5 attributes not even
+#   acknowledged as valid PG syntax). The first half
+#   went with the refusal; the second stays.
 #
 #   Cross-link: [[project_two_layer_type_recognition_
 #   pattern]] — same two-layer divergence as the
@@ -115,16 +142,17 @@
 # this slice.
 #
 # Adaptation notes:
-#   # zeta-adapt: SILENT-ACCEPT BUG — 13 PG CREATE
-#     FUNCTION attribute keywords (IMMUTABLE, STABLE,
-#     VOLATILE, STRICT, CALLED ON NULL INPUT, RETURNS
-#     NULL ON NULL INPUT, PARALLEL SAFE/RESTRICTED/
-#     UNSAFE, SECURITY DEFINER/INVOKER, SET = / SET TO)
-#     parse silently with no error and no warning. The
-#     attribute contract is silently void at runtime —
-#     do NOT rely on SECURITY DEFINER, IMMUTABLE
-#     memoization, STRICT short-circuiting, etc., in
-#     ported PG code.
+#   # zeta-adapt: REFUSED — 13 PG CREATE FUNCTION
+#     attribute keywords (IMMUTABLE, STABLE, VOLATILE,
+#     STRICT, CALLED ON NULL INPUT, RETURNS NULL ON
+#     NULL INPUT, PARALLEL SAFE/RESTRICTED/UNSAFE,
+#     SECURITY DEFINER/INVOKER, SET = / SET TO) are
+#     read by the parser, and the CREATE answers 1105
+#     "only RETURNS trigger functions are supported"
+#     for a function that does not return trigger. It
+#     used to succeed silently, with none of the
+#     attribute semantics attached. Nothing here says
+#     what an attribute does on a trigger function.
 #   # zeta-adapt: KNOWN GAP — 5 PG CREATE FUNCTION
 #     attribute keywords (LEAKPROOF, NOT LEAKPROOF,
 #     COST <n>, TRANSFORM FOR TYPE <t>, WINDOW)
@@ -137,39 +165,52 @@
 #     keywords are silently dropped, the first unknown
 #     keyword aborts the parse at its column position.
 
---echo === SHAPE A — volatility + null-handling attributes: SILENT-ACCEPT (6 forms) ===
+--echo === SHAPE A — volatility + null-handling attributes: read by the parser, refused at CREATE 1105 (6 forms) ===
 
 DROP FUNCTION IF EXISTS f1;
+--error 1105
 CREATE FUNCTION f1() RETURNS INT IMMUTABLE LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f2;
+--error 1105
 CREATE FUNCTION f2() RETURNS INT STABLE LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f3;
+--error 1105
 CREATE FUNCTION f3() RETURNS INT VOLATILE LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f4;
+--error 1105
 CREATE FUNCTION f4() RETURNS INT STRICT LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f5;
+--error 1105
 CREATE FUNCTION f5() RETURNS INT CALLED ON NULL INPUT LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f6;
+--error 1105
 CREATE FUNCTION f6() RETURNS INT RETURNS NULL ON NULL INPUT LANGUAGE SQL AS 'SELECT 1';
 
---echo === SHAPE B — parallelism attributes: SILENT-ACCEPT (3 forms) ===
+--echo === SHAPE B — parallelism attributes: read by the parser, refused at CREATE 1105 (3 forms) ===
 
 DROP FUNCTION IF EXISTS f9;
+--error 1105
 CREATE FUNCTION f9() RETURNS INT PARALLEL SAFE LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f10;
+--error 1105
 CREATE FUNCTION f10() RETURNS INT PARALLEL RESTRICTED LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f11;
+--error 1105
 CREATE FUNCTION f11() RETURNS INT PARALLEL UNSAFE LANGUAGE SQL AS 'SELECT 1';
 
---echo === SHAPE C — security + SET attributes: SILENT-ACCEPT (4 forms) ===
+--echo === SHAPE C — security + SET attributes: read by the parser, refused at CREATE 1105 (4 forms) ===
 
 DROP FUNCTION IF EXISTS f14;
+--error 1105
 CREATE FUNCTION f14() RETURNS INT SECURITY DEFINER LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f15;
+--error 1105
 CREATE FUNCTION f15() RETURNS INT SECURITY INVOKER LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f16;
+--error 1105
 CREATE FUNCTION f16() RETURNS INT SET search_path = pg_catalog LANGUAGE SQL AS 'SELECT 1';
 DROP FUNCTION IF EXISTS f17;
+--error 1105
 CREATE FUNCTION f17() RETURNS INT SET timezone TO 'UTC' LANGUAGE SQL AS 'SELECT 1';
 
 --echo === SHAPE D — registry-miss attributes: 1064 "Expected: end of statement, found: <KW>" (5 forms) ===

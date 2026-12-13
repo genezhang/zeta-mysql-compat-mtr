@@ -1,6 +1,7 @@
-=== SHAPE B — RETURNS TABLE(...) → silent CREATE; SELECT errors "unknown set-returning function: <NAME>" ===
+=== SHAPE B — RETURNS TABLE(...) → refused at CREATE (1105); SELECT errors "unknown set-returning function: <NAME>" ===
 DROP FUNCTION IF EXISTS srf;
 CREATE FUNCTION srf() RETURNS TABLE(id INT) LANGUAGE SQL AS 'SELECT 1';
+ERROR 1105: only RETURNS trigger functions are supported
 SELECT * FROM srf();
 ERROR 1105: plan error: unknown set-returning function: SRF
 === SHAPE C — RETURNS SETOF int → sqlparser parse-reject "Expected: end of statement, found: int" ===
